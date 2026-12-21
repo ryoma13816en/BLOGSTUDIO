@@ -745,6 +745,23 @@
             </div>
           </div>
 
+          <!-- 任意：カスタムAPIキー設定（通常は空欄） -->
+          <div class="pt-2 border-t border-slate-100">
+            <label for="setting-custom-api-key" class="block text-sm font-semibold text-slate-800 mb-1.5">
+              Gemini APIキー <span class="text-xs font-normal text-slate-400">（任意・通常は空欄のままで動作します）</span>
+            </label>
+            <p class="text-xs text-slate-500 mb-2">
+              プレビュー環境外（HTMLをダウンロードして開いた場合など）や権限エラーが解消しない場合のみ、ご自身のGemini APIキーを入力してください。
+            </p>
+            <input
+              id="setting-custom-api-key"
+              type="password"
+              autocomplete="off"
+              placeholder="通常は空欄のままでOK"
+              class="w-full sm:w-96 rounded-xl border border-slate-300 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none transition"
+            />
+          </div>
+
           <div class="flex items-center justify-end gap-3 pt-2">
             <button
               id="btn-reset-settings"
@@ -832,7 +849,20 @@
       DEFAULT_USE_MODEL: 'blog_studio_default_use_model_v1',
       DEFAULT_MODEL_PROMPT: 'blog_studio_default_model_prompt_v1',
       MALE_MODEL: 'blog_studio_male_model_v1',
+      CUSTOM_API_KEY: 'blog_studio_custom_api_key_v1',
     };
+
+    // テキスト・画像生成のモデル候補（権限エラーや未対応時に自動で次候補へフォールバック）
+    const TEXT_MODELS = [
+      'gemini-3-flash-preview',
+      'gemini-2.5-flash',
+      'gemini-2.0-flash'
+    ];
+    const IMAGE_MODELS = [
+      'gemini-3.1-flash-image',
+      'gemini-3.1-flash-lite-image',
+      'gemini-2.5-flash-image-preview'
+    ];
 
     const DEFAULT_BLOG_RULES = `・文字数：600〜1000文字程度
 ・口調：親しみやすく丁寧な「です・ます」調
@@ -1039,6 +1069,7 @@
       document.getElementById('setting-default-style').value = 'simple_flat';
       document.getElementById('setting-default-use-model').value = 'true';
       document.getElementById('setting-default-model-prompt').value = DEFAULT_MALE_MODEL_PROMPT;
+      document.getElementById('setting-custom-api-key').value = '';
       saveSettings();
       showToast('ルール設定を初期値に戻しました');
     }
@@ -1222,14 +1253,7 @@ ${memo || '特になし'}
       };
 
       try {
-        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
-        const response = await fetchWithRetry(apiUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-
-        const result = await response.json();
+        const result = await callGeminiWithFallback(TEXT_MODELS, payload);
         const rawText = result?.candidates?.[0]?.content?.parts?.[0]?.text;
         if (!rawText) throw new Error('記事データを取得できませんでした。');
 
@@ -1250,7 +1274,7 @@ ${memo || '特になし'}
         document.getElementById('draft-edit-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
         showToast('タイトルと本文を生成しました。内容を確認・編集してください');
       } catch (err) {
-        showError(`ブログ生成に失敗しました：${err.message}`);
+        showError(`ブログ生成に失敗しました：${formatApiErrorMessage(err)}`);
       } finally {
         btn.disabled = false;
         confirmBtn.disabled = false;
@@ -1318,14 +1342,7 @@ ${currentTitle || 'なし'}`;
       };
 
       try {
-        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
-        const response = await fetchWithRetry(apiUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-
-        const result = await response.json();
+        const result = await callGeminiWithFallback(TEXT_MODELS, payload);
         const rawText = result?.candidates?.[0]?.content?.parts?.[0]?.text;
         if (!rawText) throw new Error('タイトルを取得できませんでした。');
 
@@ -1334,7 +1351,7 @@ ${currentTitle || 'なし'}`;
         updateTitleCount();
         showToast('新しいタイトル案を生成しました');
       } catch (err) {
-        showError(`タイトル再生成に失敗しました：${err.message}`);
+        showError(`タイトル再生成に失敗しました：${formatApiErrorMessage(err)}`);
       } finally {
         btn.disabled = false;
         spinner.classList.add('hidden');
@@ -1435,14 +1452,7 @@ ${currentTitle || 'なし'}`;
       };
 
       try {
-        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image:generateContent?key=${apiKey}`;
-        const response = await fetchWithRetry(apiUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-
-        const result = await response.json();
+        const result = await callGeminiWithFallback(IMAGE_MODELS, payload);
         const part = result?.candidates?.[0]?.content?.parts?.find(p => p.inlineData);
 
         if (!part || !part.inlineData?.data) {
@@ -1460,7 +1470,7 @@ ${currentTitle || 'なし'}`;
 
         showToast('横長 4:3 の画像を生成しました');
       } catch (err) {
-        showError(`画像生成に失敗しました：${err.message}`);
+        showError(`画像生成に失敗しました：${formatApiErrorMessage(err)}`);
       } finally {
         btn.disabled = false;
         spinner.classList.add('hidden');
@@ -1697,6 +1707,7 @@ ${currentTitle || 'なし'}`;
       const savedDefaultStyle = localStorage.getItem(STORAGE_KEYS.DEFAULT_STYLE) || 'simple_flat';
       const savedDefaultUseModel = localStorage.getItem(STORAGE_KEYS.DEFAULT_USE_MODEL);
       const savedDefaultModelPrompt = localStorage.getItem(STORAGE_KEYS.DEFAULT_MODEL_PROMPT);
+      const savedCustomApiKey = localStorage.getItem(STORAGE_KEYS.CUSTOM_API_KEY) || '';
 
       document.getElementById('setting-blog-rules').value =
         savedBlogRules !== null ? savedBlogRules : DEFAULT_BLOG_RULES;
@@ -1715,6 +1726,7 @@ ${currentTitle || 'なし'}`;
       document.getElementById('setting-default-use-model').value = useMaleModel ? 'true' : 'false';
       document.getElementById('setting-default-model-prompt').value =
         savedDefaultModelPrompt !== null ? savedDefaultModelPrompt : DEFAULT_MALE_MODEL_PROMPT;
+      document.getElementById('setting-custom-api-key').value = savedCustomApiKey;
 
       updateMaleModelToggleUI();
     }
@@ -1727,6 +1739,7 @@ ${currentTitle || 'なし'}`;
       const defaultStyle = document.getElementById('setting-default-style').value;
       const defaultUseModel = document.getElementById('setting-default-use-model').value;
       const defaultModelPrompt = document.getElementById('setting-default-model-prompt').value.trim() || DEFAULT_MALE_MODEL_PROMPT;
+      const customApiKey = document.getElementById('setting-custom-api-key').value.trim();
 
       localStorage.setItem(STORAGE_KEYS.BLOG_RULES, blogRules);
       localStorage.setItem(STORAGE_KEYS.FIXED_HASHTAGS, fixedHashtags);
@@ -1735,6 +1748,7 @@ ${currentTitle || 'なし'}`;
       localStorage.setItem(STORAGE_KEYS.DEFAULT_STYLE, defaultStyle);
       localStorage.setItem(STORAGE_KEYS.DEFAULT_USE_MODEL, defaultUseModel);
       localStorage.setItem(STORAGE_KEYS.DEFAULT_MODEL_PROMPT, defaultModelPrompt);
+      localStorage.setItem(STORAGE_KEYS.CUSTOM_API_KEY, customApiKey);
 
       document.getElementById('image-style-select').value = defaultStyle;
       useMaleModel = defaultUseModel === 'true';
@@ -1752,25 +1766,14 @@ ${currentTitle || 'なし'}`;
     }
 
     // ==========================================
-    // 画像テイスト・男性モデル制御
+    // 画像テイスト・男性モデル参照画像コントロール
     // ==========================================
-    function loadMaleModel() {
-      try {
-        maleModelDataUrl = localStorage.getItem(STORAGE_KEYS.MALE_MODEL) || '';
-      } catch {
-        maleModelDataUrl = '';
-      }
-      updateMaleModelPreviewUI();
-    }
-
     function setupImageControls() {
-      // テイストプルダウン変更時にプロンプトプレビューを更新
       const styleSelect = document.getElementById('image-style-select');
       if (styleSelect) {
         styleSelect.addEventListener('change', updateStylePreview);
       }
 
-      // 男性モデル ON/OFF ボタン
       document.querySelectorAll('.model-toggle-btn').forEach(btn => {
         btn.addEventListener('click', () => {
           useMaleModel = btn.dataset.useModel === 'true';
@@ -1778,17 +1781,6 @@ ${currentTitle || 'なし'}`;
         });
       });
 
-      // ファイル選択イベント
-      const fileInput = document.getElementById('male-model-file-input');
-      if (fileInput) {
-        fileInput.addEventListener('change', (e) => {
-          const file = e.target.files?.[0];
-          if (file) handleMaleModelFile(file);
-          fileInput.value = '';
-        });
-      }
-
-      // ドラッグ＆ドロップ対応エリア
       const dropzone = document.getElementById('male-model-dropzone');
       if (dropzone) {
         dropzone.addEventListener('click', triggerModelUpload);
@@ -1806,20 +1798,28 @@ ${currentTitle || 'なし'}`;
           if (file) handleMaleModelFile(file);
         });
       }
+
+      const fileInput = document.getElementById('male-model-file-input');
+      if (fileInput) {
+        fileInput.addEventListener('change', (e) => {
+          const file = e.target.files?.[0];
+          if (file) handleMaleModelFile(file);
+          e.target.value = '';
+        });
+      }
     }
 
     function updateStylePreview() {
-      const styleSelect = document.getElementById('image-style-select');
+      const selectEl = document.getElementById('image-style-select');
       const previewEl = document.getElementById('selected-style-preview');
-      if (!styleSelect || !previewEl) return;
-      const key = styleSelect.value;
-      previewEl.textContent = STYLE_PRESETS[key] || STYLE_PRESETS.simple_flat;
+      if (!selectEl || !previewEl) return;
+      previewEl.textContent = STYLE_PRESETS[selectEl.value] || STYLE_PRESETS.simple_flat;
     }
 
     function updateMaleModelToggleUI() {
       document.querySelectorAll('.model-toggle-btn').forEach(btn => {
-        const isSelected = (btn.dataset.useModel === 'true') === useMaleModel;
-        if (isSelected) {
+        const isBtnOn = btn.dataset.useModel === 'true';
+        if (isBtnOn === useMaleModel) {
           btn.className = 'model-toggle-btn py-2 px-3 rounded-lg text-xs font-semibold transition bg-white text-indigo-600 shadow-sm';
         } else {
           btn.className = 'model-toggle-btn py-2 px-3 rounded-lg text-xs font-semibold transition text-slate-600 hover:text-slate-900';
@@ -1832,7 +1832,17 @@ ${currentTitle || 'なし'}`;
       }
     }
 
+    function loadMaleModel() {
+      try {
+        maleModelDataUrl = localStorage.getItem(STORAGE_KEYS.MALE_MODEL) || '';
+      } catch {
+        maleModelDataUrl = '';
+      }
+      updateMaleModelPreviewUI();
+    }
+
     function updateMaleModelPreviewUI() {
+      const hasImg = Boolean(maleModelDataUrl);
       const defaultBox = document.getElementById('male-model-default-box');
       const previewBox = document.getElementById('male-model-preview-box');
       const thumb = document.getElementById('male-model-thumb');
@@ -1840,47 +1850,41 @@ ${currentTitle || 'なし'}`;
       const settingsFilled = document.getElementById('settings-model-filled');
       const settingsThumb = document.getElementById('settings-model-thumb');
 
-      if (maleModelDataUrl) {
-        defaultBox?.classList.add('hidden');
-        previewBox?.classList.remove('hidden');
-        if (thumb) thumb.src = maleModelDataUrl;
+      if (defaultBox) defaultBox.classList.toggle('hidden', hasImg);
+      if (previewBox) previewBox.classList.toggle('hidden', !hasImg);
+      if (thumb) thumb.src = maleModelDataUrl || '';
 
-        settingsEmpty?.classList.add('hidden');
-        settingsFilled?.classList.remove('hidden');
-        if (settingsThumb) settingsThumb.src = maleModelDataUrl;
-      } else {
-        defaultBox?.classList.remove('hidden');
-        previewBox?.classList.add('hidden');
-        if (thumb) thumb.src = '';
-
-        settingsEmpty?.classList.remove('hidden');
-        settingsFilled?.classList.add('hidden');
-        if (settingsThumb) settingsThumb.src = '';
-      }
+      if (settingsEmpty) settingsEmpty.classList.toggle('hidden', hasImg);
+      if (settingsFilled) settingsFilled.classList.toggle('hidden', !hasImg);
+      if (settingsThumb) settingsThumb.src = maleModelDataUrl || '';
     }
 
     function triggerModelUpload() {
-      const fileInput = document.getElementById('male-model-file-input');
-      if (fileInput) fileInput.click();
+      const input = document.getElementById('male-model-file-input');
+      if (input) input.click();
     }
 
     function handleMaleModelFile(file) {
       if (!file.type || !file.type.startsWith('image/')) {
-        showError('画像ファイル（JPG・PNGなど）を選択してください。');
+        showError('画像ファイル（JPG・PNG・WebPなど）を選択してください。');
         return;
       }
 
       const reader = new FileReader();
-      reader.onload = (e) => {
+      reader.onload = (ev) => {
         const img = new Image();
         img.onload = () => {
-          // localStorage容量とAPI送信サイズを抑えるため長辺768px以内にリサイズ
-          const maxDim = 768;
+          // localStorage容量に収まるよう最大800pxへリサイズ
+          const maxDim = 800;
           let { width, height } = img;
           if (width > maxDim || height > maxDim) {
-            const ratio = Math.min(maxDim / width, maxDim / height);
-            width = Math.round(width * ratio);
-            height = Math.round(height * ratio);
+            if (width >= height) {
+              height = Math.round((height * maxDim) / width);
+              width = maxDim;
+            } else {
+              width = Math.round((width * maxDim) / height);
+              height = maxDim;
+            }
           }
 
           const canvas = document.createElement('canvas');
@@ -1890,20 +1894,25 @@ ${currentTitle || 'なし'}`;
           ctx.drawImage(img, 0, 0, width, height);
 
           const resizedDataUrl = canvas.toDataURL('image/jpeg', 0.85);
-          maleModelDataUrl = resizedDataUrl;
-
           try {
             localStorage.setItem(STORAGE_KEYS.MALE_MODEL, resizedDataUrl);
-            showToast('男性モデルの参照画像を保存しました');
           } catch {
-            showToast('参照画像をセットしました（ブラウザ保存容量上限のため一時適用）');
+            showError('ブラウザの保存容量が不足しているため画像を保存できませんでした。');
+            return;
           }
+
+          maleModelDataUrl = resizedDataUrl;
           updateMaleModelPreviewUI();
+          showToast('男性モデルの参照画像を保存しました');
         };
-        img.onerror = () => showError('画像の読み込みに失敗しました。別の画像でお試しください。');
-        img.src = e.target.result;
+        img.onerror = () => {
+          showError('画像の読み込みに失敗しました。別の画像でお試しください。');
+        };
+        img.src = ev.target.result;
       };
-      reader.onerror = () => showError('ファイルの読み込みに失敗しました。');
+      reader.onerror = () => {
+        showError('ファイルの読み込みに失敗しました。');
+      };
       reader.readAsDataURL(file);
     }
 
@@ -1915,12 +1924,54 @@ ${currentTitle || 'なし'}`;
         // 無視
       }
       updateMaleModelPreviewUI();
-      showToast('カスタム参照画像を削除し、デフォルトモデルに戻しました');
+      showToast('参照画像を削除し、デフォルトモデルに戻しました');
     }
 
     // ==========================================
-    // API通信リトライユーティリティ
+    // API通信リトライ＆モデルフォールバックユーティリティ
     // ==========================================
+    function getEffectiveApiKey() {
+      const custom = document.getElementById('setting-custom-api-key')?.value?.trim();
+      return custom || apiKey;
+    }
+
+    function formatApiErrorMessage(err) {
+      const msg = err?.message || '不明なエラーが発生しました。';
+      if (err?.status === 403 || /permission denied/i.test(msg)) {
+        return `${msg}（APIへのアクセス権限エラーです。ページを再読み込みするか、HTMLをローカルで開いている場合は「ルール設定」タブにご自身のGemini APIキーを設定してください）`;
+      }
+      return msg;
+    }
+
+    async function callGeminiWithFallback(models, payload) {
+      const key = getEffectiveApiKey();
+      let lastError = null;
+
+      for (let i = 0; i < models.length; i++) {
+        const model = models[i];
+        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`;
+        try {
+          const response = await fetchWithRetry(apiUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          return await response.json();
+        } catch (err) {
+          lastError = err;
+          const isFallbackable =
+            err?.status === 403 ||
+            err?.status === 404 ||
+            /permission denied|not found|not supported/i.test(err?.message || '');
+          if (isFallbackable && i < models.length - 1) {
+            continue;
+          }
+          throw err;
+        }
+      }
+      throw lastError || new Error('APIリクエストに失敗しました。');
+    }
+
     async function fetchWithRetry(url, options, maxRetries = 3) {
       let lastError = null;
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -1940,14 +1991,20 @@ ${currentTitle || 'なし'}`;
             // JSON解析不可時はステータスコードのみ使用
           }
 
-          // 429 または 5xx はリトライ対象
+          // 429 または 5xx のみリトライ対象
           if ((response.status === 429 || response.status >= 500) && attempt < maxRetries) {
             await new Promise(resolve => setTimeout(resolve, 1000 * Math.pow(2, attempt)));
             continue;
           }
-          throw new Error(errMsg);
+          const httpError = new Error(errMsg);
+          httpError.status = response.status;
+          httpError.nonRetryable = true;
+          throw httpError;
         } catch (err) {
           lastError = err;
+          if (err?.nonRetryable) {
+            throw err;
+          }
           if (attempt < maxRetries) {
             await new Promise(resolve => setTimeout(resolve, 1000 * Math.pow(2, attempt)));
             continue;
